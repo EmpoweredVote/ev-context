@@ -146,3 +146,23 @@ test('live updates never cross between the real store and the practice store', (
   assert.equal(pushes(real).length, realBefore, 'a real app must receive no practice update');
   assert.ok(pushes(local).length >= 1);
 });
+
+test('a writer hears its own set and clear back (the echo the compass relies on)', () => {
+  // The pre-2026-11-29 broker always echoed a write to the window that sent it, and the
+  // compass's smoke tests depend on that. Fails if the writer is excluded from the push.
+  const b = boot();
+  const origin = 'https://compass.empowered.vote';
+  b.send(origin, { type: 'ev-context:subscribe' });
+  const inbox = b.app(origin).inbox;
+  const pushes = () => inbox.filter((m) => m.msg.type === 'ev-context:update');
+  b.send(origin, { type: 'ev-context:set', value: { compass: { a: { x: 1 } } } });
+  assert.equal(pushes().length, 1);
+  assert.deepEqual(pushes()[0].msg.value, { compass: { a: { x: 1 } } });
+  b.send(origin, { type: 'ev-context:clear' });
+  assert.equal(pushes().length, 2);
+  assert.equal(pushes()[1].msg.value, null);
+  // And the echo stays inside the store: a local page still hears nothing real.
+  b.send('http://localhost:5173', { type: 'ev-context:subscribe' });
+  b.send(origin, { type: 'ev-context:set', value: { y: 2 } });
+  assert.equal(b.app('http://localhost:5173').inbox.filter((m) => m.msg.type === 'ev-context:update').length, 0);
+});
