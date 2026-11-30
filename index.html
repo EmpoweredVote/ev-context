@@ -89,11 +89,16 @@
 
   var subscribers = [];
 
-  function pushUpdate(store, value, except) {
+  // Every subscriber of the store gets the update, INCLUDING the window that wrote it.
+  // That echo is load-bearing: the compass's merge logic and its smoke tests
+  // (remote-update-persists, lens-overlay-not-published-as-compass, remote-clear-propagates)
+  // expect a writer to hear its own write back. The broker before 2026-11-29 meant to skip
+  // the writer but compared a subscriber record to a window, so it always echoed; keep that.
+  function pushUpdate(store, value) {
     var msg = { type: 'ev-context:update', value: value };
     subscribers = subscribers.filter(function (s) {
       try {
-        if (s === except || s.store !== store) return true;
+        if (s.store !== store) return true;
         s.source.postMessage(msg, s.origin);
         return true;
       } catch (e) { return false; }
@@ -109,7 +114,7 @@
     channel.onmessage = function (ev) {
       var d = ev && ev.data;
       if (!d || d.type !== 'broadcast:update' || !STORES.hasOwnProperty(d.store)) return;
-      pushUpdate(d.store, d.value, null);
+      pushUpdate(d.store, d.value);
     };
   }
 
@@ -119,7 +124,7 @@
     if (!store) return;
     var next = null;
     try { next = ev.newValue ? JSON.parse(ev.newValue) : null; } catch (e) {}
-    pushUpdate(store, next, null);
+    pushUpdate(store, next);
   });
 
   function subscriberFor(source) {
@@ -156,7 +161,7 @@
       reply({ type: 'ev-context:ack', requestId: requestId, ok: ok });
       if (ok) {
         track();
-        pushUpdate(store, data.value, subscriberFor(source));
+        pushUpdate(store, data.value);
         broadcast(store, data.value);
       }
       return;
@@ -171,7 +176,7 @@
     if (type === 'ev-context:clear') {
       writeState(store, null);
       reply({ type: 'ev-context:ack', requestId: requestId, ok: true });
-      pushUpdate(store, null, subscriberFor(source));
+      pushUpdate(store, null);
       broadcast(store, null);
       return;
     }
