@@ -13,10 +13,50 @@
   var STORAGE_KEY = 'evContext';
   var CHANNEL_NAME = 'ev-context-broker';
 
+  // EV's own apps, named one by one (security audit F6-02, founder decision
+  // 2026-11-29). An origin on this list may read and write the visitor's
+  // address, compass answers and verdicts. There is no wildcard: a subdomain
+  // EV does not host (framer.empowered.vote) or one added later is refused
+  // until it is named here.
+  // THIS IS THE CANONICAL COPY. Two others must match it exactly:
+  //   - ev-accounts: app/src/lib/evAppOrigins.ts and admin/src/lib/evAppOrigins.ts
+  //   - CompassV2:   src/lib/evAppOrigins.js
+  // and the broker's frame-ancestors header in ev-infra render.yaml.
+  var EV_APP_ORIGINS = [
+    'https://empowered.vote',
+    'https://www.empowered.vote',
+    'https://alpha.empowered.vote',
+    'https://compass.empowered.vote',
+    'https://essentials.empowered.vote',
+    'https://profile.empowered.vote',
+    'https://app.empowered.vote',
+    'https://login.empowered.vote',
+    'https://accounts.empowered.vote',
+    'https://civicspaces.empowered.vote',
+    'https://ctc.empowered.vote',
+    'https://badges.empowered.vote',
+    'https://listening.empowered.vote',
+    'https://quests.empowered.vote',
+    'https://fallacyfinders.empowered.vote',
+    'https://focusedcommunities.empowered.vote',
+    'https://fc.empowered.vote',
+    'https://otr.empowered.vote',
+    'https://ontherecord.empowered.vote',
+    'https://readrank.empowered.vote',
+    'https://financials.empowered.vote',
+    'https://tt.empowered.vote',
+    'https://treasurytracker.empowered.vote'
+  ];
+
+  // Development only: a broker served from localhost answers local apps.
+  // The production broker never does.
+  var IS_DEV_BROKER = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+  var DEV_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+
   function isAllowedOrigin(origin) {
     if (!origin || typeof origin !== 'string') return false;
-    if (/^https:\/\/(?:[a-z0-9-]+\.)*empowered\.vote$/i.test(origin)) return true;
-    if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return true;
+    if (EV_APP_ORIGINS.indexOf(origin) !== -1) return true;
+    if (IS_DEV_BROKER && DEV_ORIGIN.test(origin)) return true;
     return false;
   }
 

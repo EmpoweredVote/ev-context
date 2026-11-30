@@ -46,10 +46,37 @@ On iframe load the broker also posts `{ type: 'ev-context:ready' }` to its paren
 
 ## Origin allowlist
 
-- `https://*.empowered.vote` (any subdomain, including the apex)
-- `http://localhost:*` and `http://127.0.0.1:*` (any port for local dev)
+The broker answers only EV's own apps, **named one by one** in `EV_APP_ORIGINS` in
+`index.html` (security audit F6-02, founder decision 2026-11-29). There is no wildcard:
+`framer.empowered.vote` (hosted by Framer) and any subdomain added later are refused until
+someone adds them to the list. A message from any other origin gets no reply.
 
-Anything else is silently ignored.
+`index.html` holds the canonical copy of the list. Three other places must match it, and a
+new app is added to all four in the same change:
+
+- `ev-accounts`: `app/src/lib/evAppOrigins.ts` and `admin/src/lib/evAppOrigins.ts` (where a
+  freshly signed-in visitor may be sent)
+- `CompassV2`: `src/lib/evAppOrigins.js` (the "Return to profile" link)
+- `ev-infra` `render.yaml`: the broker's `frame-ancestors` header
+
+### Local development
+
+The production broker does **not** answer `localhost`. A broker served from `localhost`
+answers local apps on any port. To share state between apps in development, serve this
+folder locally and point the client at it:
+
+```bash
+npx serve -l 5999 .
+```
+
+```js
+evContext.configure({ brokerUrl: 'http://localhost:5999/' });
+```
+
+Without that, a local app's broker requests time out after 4 seconds and the app works
+without shared state.
+
+Tests: `node --test test/`.
 
 ## Deployment
 
@@ -58,7 +85,7 @@ Deploy as a Render Static Site:
 1. Create a new static site at `context.empowered.vote` (or whichever subdomain you choose — the client lib defaults to `https://context.empowered.vote/`).
 2. Build command: empty
 3. Publish directory: `.`
-4. Response headers: none are set on the live site, so any page can iframe it. To limit embedding to EV subdomains, add a `Content-Security-Policy: frame-ancestors https://*.empowered.vote` header in `EmpoweredVote/ev-infra` (see below).
+4. Response headers: set in `EmpoweredVote/ev-infra`. The `frame-ancestors` list there must match `EV_APP_ORIGINS`.
 
 That's it — there's no build step. Once deployed, every EV app importing `evContext` from `@empoweredvote/ev-ui` automatically picks it up.
 
