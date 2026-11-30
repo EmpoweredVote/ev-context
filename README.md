@@ -59,22 +59,14 @@ new app is added to all four in the same change:
 - `CompassV2`: `src/lib/evAppOrigins.js` (the "Return to profile" link)
 - `ev-infra` `render.yaml`: the broker's `frame-ancestors` header
 
-### Local development
+### Local development — no setup needed
 
-The production broker does **not** answer `localhost`. A broker served from `localhost`
-answers local apps on any port. To share state between apps in development, serve this
-folder locally and point the client at it:
-
-```bash
-npx serve -l 5999 .
-```
-
-```js
-evContext.configure({ brokerUrl: 'http://localhost:5999/' });
-```
-
-Without that, a local app's broker requests time out after 4 seconds and the app works
-without shared state.
+A local page (`http://localhost` or `http://127.0.0.1`, any port) is answered by the live
+broker, but **only from a separate practice store** (`evContext:practice`). Local apps share
+that store with each other, so cross-app sharing works in development exactly as before, and
+the compass smoke test keeps working. A local page can never read, change or clear a
+visitor's real data, and live updates never cross between the two stores. A message from any
+other origin gets no reply.
 
 Tests: `node --test test/`.
 

@@ -1,6 +1,10 @@
-// Security audit 2026-12, F6-02: the broker must answer EV's own apps, named one by
-// one, and nobody else. Runs the real <script> from index.html in a sandbox with a fake
-// window and records what it posts back. Run: node --test test/
+// Security audit 2026-12, F6-02. The broker must:
+//   - share the visitor's real data with EV's own apps, named one by one, and nobody else;
+//   - answer a local development page (localhost / 127.0.0.1) from a SEPARATE practice
+//     store, so local apps and the compass smoke test keep working with no setup, while a
+//     local page can never read or change a real visitor's data.
+// Runs the real <script> from index.html in a sandbox with a fake window and records what
+// it posts back. Run: node --test test/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -9,12 +13,19 @@ import vm from 'node:vm';
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
-function boot(hostname = 'ev-context.empowered.vote') {
+const REAL = { address: { formatted: '1 Main St' } };
+
+function boot() {
   const listeners = {};
-  const store = new Map([['evContext', JSON.stringify({ address: { formatted: '1 Main St' } })]]);
+  const store = new Map([['evContext', JSON.stringify(REAL)]]);
+  const channelPosts = [];
+  let channel = null;
+  class FakeChannel {
+    constructor() { channel = this; }
+    postMessage(m) { channelPosts.push(m); }
+  }
   const window = {
-    location: { hostname },
-    parent: null,
+    location: { hostname: 'ev-context.empowered.vote' },
     addEventListener: (t, fn) => { listeners[t] = fn; },
   };
   window.parent = window;
@@ -26,15 +37,31 @@ function boot(hostname = 'ev-context.empowered.vote') {
       setItem: (k, v) => store.set(k, String(v)),
       removeItem: (k) => store.delete(k),
     },
-    BroadcastChannel: undefined,
+    BroadcastChannel: FakeChannel,
     JSON,
   });
   vm.runInContext(script, ctx);
-  return (origin) => {
-    const replies = [];
-    const source = { postMessage: (msg, to) => replies.push({ msg, to }) };
-    listeners.message({ origin, source, data: { type: 'ev-context:get', requestId: 'r1' } });
-    return replies;
+
+  // One fake app window per origin, so subscriptions and pushes can be told apart.
+  const apps = new Map();
+  function app(origin) {
+    if (!apps.has(origin)) {
+      const inbox = [];
+      apps.set(origin, { inbox, source: { postMessage: (msg, to) => inbox.push({ msg, to }) } });
+    }
+    return apps.get(origin);
+  }
+  function send(origin, data) {
+    const a = app(origin);
+    const before = a.inbox.length;
+    listeners.message({ origin, source: a.source, data: { requestId: 'r', ...data } });
+    return a.inbox.slice(before);
+  }
+  return {
+    store, send, app, channelPosts,
+    get: (origin) => send(origin, { type: 'ev-context:get' }),
+    fromOtherTab: (m) => channel.onmessage({ data: m }),
+    storageEvent: (key, newValue) => listeners.storage({ key, newValue }),
   };
 }
 
@@ -51,30 +78,71 @@ const REFUSED = [
   'https://compass.empowered.vote:8443',
   'https://evil.example',
   'https://empowered.vote.evil.example',
-  'http://localhost:5173',                  // localhost, against the production broker
-  'http://127.0.0.1:3000',
+  'http://localhost.evil.example',
+  'https://localhost',                      // local pages are http only
   'null',
   '',
 ];
+const LOCAL = ['http://localhost:5173', 'http://127.0.0.1:3000', 'http://localhost'];
 
-test('a listed EV app gets the shared state back, to its own origin', () => {
-  const ask = boot();
+test('a listed EV app gets the real shared state, sent to its own origin', () => {
+  const b = boot();
   for (const origin of LISTED) {
-    const r = ask(origin);
+    const r = b.get(origin);
     assert.equal(r.length, 1, origin);
     assert.equal(r[0].to, origin);
-    assert.equal(r[0].msg.value.address.formatted, '1 Main St');
+    assert.deepEqual(r[0].msg.value, REAL);
   }
 });
 
 test('an origin not on the list gets no reply at all', () => {
-  const ask = boot();
-  for (const origin of REFUSED) assert.deepEqual(ask(origin), [], origin);
+  const b = boot();
+  for (const origin of REFUSED) assert.deepEqual(b.get(origin), [], origin);
 });
 
-test('localhost is answered only by a broker that is itself served from localhost', () => {
-  const ask = boot('localhost');
-  assert.equal(ask('http://localhost:5173').length, 1);
-  assert.equal(ask('http://127.0.0.1:3000').length, 1);
-  assert.deepEqual(ask('https://framer.empowered.vote'), []);
+test('a local page is answered, but never with the real data', () => {
+  const b = boot();
+  for (const origin of LOCAL) {
+    const r = b.get(origin);
+    assert.equal(r.length, 1, origin);
+    assert.equal(r[0].to, origin);
+    assert.equal(r[0].msg.value, null, `${origin} must not see the real store`);
+  }
+});
+
+test('local pages share a practice store with each other', () => {
+  const b = boot();
+  b.send('http://localhost:5173', { type: 'ev-context:set', value: { address: { formatted: 'test' } } });
+  assert.deepEqual(b.get('http://localhost:4000')[0].msg.value, { address: { formatted: 'test' } });
+});
+
+test('a local page cannot change or clear the real data', () => {
+  const b = boot();
+  b.send('http://localhost:5173', { type: 'ev-context:set', value: { address: { formatted: 'evil' } } });
+  b.send('http://localhost:5173', { type: 'ev-context:clear' });
+  assert.deepEqual(JSON.parse(b.store.get('evContext')), REAL);
+  assert.deepEqual(b.get('https://compass.empowered.vote')[0].msg.value, REAL);
+});
+
+test('live updates never cross between the real store and the practice store', () => {
+  const b = boot();
+  b.send('https://compass.empowered.vote', { type: 'ev-context:subscribe' });
+  b.send('http://localhost:5173', { type: 'ev-context:subscribe' });
+  const real = b.app('https://compass.empowered.vote').inbox;
+  const local = b.app('http://localhost:5173').inbox;
+  const pushes = (inbox) => inbox.filter((m) => m.msg.type === 'ev-context:update');
+
+  // A write from a real app in this tab, from another tab, and from another window.
+  b.send('https://essentials.empowered.vote', { type: 'ev-context:set', value: { address: { formatted: '2 Oak' } } });
+  b.fromOtherTab(b.channelPosts.at(-1));
+  b.storageEvent('evContext', JSON.stringify({ address: { formatted: '3 Elm' } }));
+  assert.equal(pushes(local).length, 0, 'the local page must receive no real update');
+  assert.ok(pushes(real).length >= 1);
+
+  // And the other way: a practice write reaches local pages only.
+  const realBefore = pushes(real).length;
+  b.send('http://localhost:4000', { type: 'ev-context:set', value: { x: 1 } });
+  b.fromOtherTab(b.channelPosts.at(-1));
+  assert.equal(pushes(real).length, realBefore, 'a real app must receive no practice update');
+  assert.ok(pushes(local).length >= 1);
 });
