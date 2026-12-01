@@ -47,11 +47,11 @@ On iframe load the broker also posts `{ type: 'ev-context:ready' }` to its paren
 ## Origin allowlist
 
 The broker answers only EV's own apps, **named one by one** in `EV_APP_ORIGINS` in
-`index.html` (security audit F6-02, founder decision 2026-11-29). There is no wildcard:
+`broker.js` (security audit F6-02, founder decision 2026-11-29). There is no wildcard:
 `framer.empowered.vote` (hosted by Framer) and any subdomain added later are refused until
 someone adds them to the list. A message from any other origin gets no reply.
 
-`index.html` holds the canonical copy of the list. Three other places must match it, and a
+`broker.js` holds the canonical copy of the list. Three other places must match it, and a
 new app is added to all four in the same change:
 
 - `ev-accounts`: `app/src/lib/evAppOrigins.ts` and `admin/src/lib/evAppOrigins.ts` (where a
@@ -67,6 +67,13 @@ that store with each other, so cross-app sharing works in development exactly as
 the compass smoke test keeps working. A local page can never read, change or clear a
 visitor's real data, and live updates never cross between the two stores. A message from any
 other origin gets no reply.
+
+### No inline script
+
+`index.html` only loads `broker.js`; it carries no inline script and no inline event
+handler, so the page can be served with a `script-src 'self'` Content-Security-Policy
+(security audit F6-03). The broker makes no network request: it talks only through
+`postMessage`, `BroadcastChannel` and `localStorage`. `test/index-csp.test.mjs` checks both.
 
 Tests: `node --test test/`.
 
