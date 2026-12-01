@@ -3,15 +3,14 @@
 //   - answer a local development page (localhost / 127.0.0.1) from a SEPARATE practice
 //     store, so local apps and the compass smoke test keep working with no setup, while a
 //     local page can never read or change a real visitor's data.
-// Runs the real <script> from index.html in a sandbox with a fake window and records what
-// it posts back. Run: node --test test/
+// Runs the real broker.js (which index.html loads) in a sandbox with a fake window and
+// records what it posts back. Run: node --test test/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+const script = readFileSync(new URL('../broker.js', import.meta.url), 'utf8');
 
 const REAL = { address: { formatted: '1 Main St' } };
 
